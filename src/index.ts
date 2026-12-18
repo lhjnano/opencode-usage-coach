@@ -1368,6 +1368,21 @@ export function isHarnessAgent(agent: string): boolean {
   return HARNESS_AGENTS.includes(agent.toLowerCase());
 }
 
+// UC_COACH_AGENTS (2026-12-18, from the ECC synergy study): comma-separated
+// extra agent names that ALSO receive quota coaching injection (GO/THROTTLE/
+// STOP lines) — e.g. "build,reviewer,ecc-reviewer". Tool GATING stays
+// harness-only (local/inspection tools must never be blocked by quota); only
+// the prompt-injection audience widens. Read dynamically per call so tests
+// and runtime env changes apply without reload.
+export function isCoachAgent(agent: string): boolean {
+  if (isHarnessAgent(agent)) return true;
+  const extra = String(process.env.UC_COACH_AGENTS ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return extra.includes(String(agent ?? "").toLowerCase());
+}
+
 // V1 plugin factory (opencode ≤1.x hosts). Kept as the DEFAULT legacy entry; the
 // dual default export (bottom of this file) layers the V2 adapter on top. The
 // quota state machine (last/lastFetchedAt/refreshing/current/modelChanged,
@@ -1468,7 +1483,7 @@ export async function UsageCoachPlugin(input: {
             const info = await resolveAgent(rt.session, _input.sessionID);
             quota.setModel(info.model, info.provider);
             quota.refresh(); // picks up model changes immediately
-            if (!isHarnessAgent(info.agent)) return; // not harness mode — don't inject
+            if (!isCoachAgent(info.agent)) return; // not a coach target — don't inject (UC_COACH_AGENTS widens this beyond harness mode)
           }
           const c = quota.current();
           let instruction = "";

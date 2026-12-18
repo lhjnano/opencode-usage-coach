@@ -754,3 +754,26 @@ Both changes originate from the performance-analysis ledger (사실 33~36 ·
   items, /log seq all frozen) — side effects are the only live signal.
   Progress resets are logged (`UC-6 file progress` lines). Undeclared-file
   tasks remain covered by the transcript-based stall only.
+
+## [0.19.7] - 2026-12-18
+
+### Added
+- **`command` grade-check type — semantic-level deterministic grading.**
+  `{type:"command", run:"npm test --silent", expectExit?, timeoutMs?, stdoutPattern?, stdoutAbsent?, cwd?}`
+  executes a real local shell command (bash, cwd rooted at the task dir) and
+  judges by exit code + stdout regexes — the verdict contract ("tests actually
+  pass", "lint actually clean") that grep-level checks could not express.
+  Absorbs the lasting value of the ECC coexistence study (its run-tests/
+  lint-check tools) with no ECC dependency: the command IS the check.
+  Timeouts capped at 120s; FAIL details carry an output tail for diagnosis.
+- **`UC_COACH_AGENTS` — quota coaching injection audience.** Comma-separated
+  agent names (e.g. "build,reviewer") that also receive GO/THROTTLE/STOP
+  coaching lines; harness agents remain always-on. TOOL GATING stays
+  harness-only by design — local/inspection tools are never quota-blocked.
+
+### Analysis
+- ECC coexistence study recorded: official ECC v2.2.3 is rejected by the V2
+  host (loose-function export, schema error reproduced); the community V2 port
+  coexists cleanly (24 tools, 7 hooks, zero conflicts, quota panel tracks ECC
+  activity live). ECC removed after the study — its value lives on in the
+  command check above.

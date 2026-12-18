@@ -165,7 +165,7 @@ test("grade: checks.type maps to a 4-value enum; checks itself is optional+descr
   assert.ok(checks.desc!.startsWith("Deterministic checks"), "checks desc preserved");
   const item = checks.items!;
   assert.equal(item.kind, "object");
-  assert.deepEqual(item.props.type.values, ["file-exists", "grep", "grep-absent", "line-count"]);
+  assert.deepEqual(item.props.type.values, ["file-exists", "grep", "grep-absent", "line-count", "command"]);
   assert.equal(item.props.type.opt, false, "check type required");
   for (const f of ["path", "pattern", "minCount", "min", "max"]) {
     assert.equal(item.props[f].opt, true, `check ${f} optional`);

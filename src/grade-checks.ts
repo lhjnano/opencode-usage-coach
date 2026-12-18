@@ -7,14 +7,16 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join, relative, resolve } from "path";
+import { spawnSync } from "child_process";
 
-export type GradeCheckType = "file-exists" | "grep" | "grep-absent" | "line-count";
+export type GradeCheckType = "file-exists" | "grep" | "grep-absent" | "line-count" | "command";
 
 export type GradeCheck =
   | { type: "file-exists"; path: string }
   | { type: "grep"; pattern: string; path?: string; minCount?: number }
   | { type: "grep-absent"; pattern: string; path?: string }
-  | { type: "line-count"; path: string; min?: number; max?: number };
+  | { type: "line-count"; path: string; min?: number; max?: number }
+  | { type: "command"; run: string; expectExit?: number; timeoutMs?: number; stdoutPattern?: string; stdoutAbsent?: string; cwd?: string };
 
 export type CheckResult = { check: GradeCheck; pass: boolean; detail: string };
 
@@ -115,6 +117,48 @@ export function evalChecks(root: string, checks: GradeCheck[]): { pass: boolean;
       const minOk = c.min === undefined || n >= c.min;
       const maxOk = c.max === undefined || n <= c.max;
       results.push({ check: c, pass: minOk && maxOk, detail: `${c.path}: ${n} non-empty lines (min ${c.min ?? "-"}, max ${c.max ?? "-"})` });
+    } else if (c.type === "command") {
+      // Synergy port (2026-12-18, from the ECC coexistence study): semantic-level
+      // deterministic grading — run a real local command (test suite, linter,
+      // build) and judge by exit code + stdout patterns. This absorbs what ECC's
+      // run-tests/lint-check tools did, without the ECC dependency: the command
+      // IS the check. Runs with /bin/bash in the (root + cwd) directory.
+      if (!c.run || typeof c.run !== "string") {
+        results.push({ check: c, pass: false, detail: `command: 'run' must be a non-empty string` });
+        continue;
+      }
+      const expectExit = c.expectExit ?? 0;
+      const timeout = Math.max(1000, Math.min(c.timeoutMs ?? 60_000, 120_000)); // cap 120s
+      const cwd = resolve(root, c.cwd ?? ".");
+      let out: ReturnType<typeof spawnSync> = null as any;
+      try {
+        out = spawnSync(c.run, { shell: "/bin/bash", cwd, timeout, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+      } catch (e: any) {
+        results.push({ check: c, pass: false, detail: `command spawn error: ${String(e?.message ?? e).slice(0, 80)}` });
+        continue;
+      }
+      const exit = out.status ?? (out.error && (out.error as any).code === "ETIMEDOUT" ? "timeout" : out.error ? "spawn-error" : "?");
+      const stdout = (out.stdout ?? "").toString();
+      const stderr = (out.stderr ?? "").toString();
+      const exitOk = exit === expectExit;
+      let patOk = true;
+      let patDetail = "";
+      if (c.stdoutPattern) {
+        try {
+          const m = new RegExp(c.stdoutPattern).test(stdout);
+          patOk = patOk && m;
+          patDetail += ` stdoutPattern ${m ? "hit" : "MISS"}`;
+        } catch (e: any) { patOk = false; patDetail += ` stdoutPattern invalid(${String(e?.message ?? e).slice(0, 40)})`; }
+      }
+      if (c.stdoutAbsent) {
+        try {
+          const m = new RegExp(c.stdoutAbsent).test(stdout);
+          patOk = patOk && !m;
+          patDetail += ` stdoutAbsent ${m ? "HIT(bad)" : "clean"}`;
+        } catch (e: any) { patOk = false; patDetail += ` stdoutAbsent invalid(${String(e?.message ?? e).slice(0, 40)})`; }
+      }
+      const tail = (exitOk && patOk ? "" : ` — out: ${((stdout || stderr) || "").trim().slice(0, 180).replace(/\n/g, "⏎")}`);
+      results.push({ check: c, pass: exitOk && patOk, detail: `command "${c.run.slice(0, 60)}": exit=${exit} (need ${expectExit})${patDetail}${tail}` });
     } else {
       results.push({ check: c, pass: false, detail: `unknown check type: ${(c as any).type}` });
     }

@@ -29,7 +29,7 @@ import { initDomain, evictStale, evictSharedStale, sweepDeadEdges } from "./doma
 import {
   PLUGIN_NAME, HARNESS_AGENTS, WORM_MAX_AGE_DAYS, WORM_MAX_NODES,
   SHARED_WORM_MAX_AGE_DAYS, SHARED_WORM_MAX_NODES,
-  STATE_DIR, setStateDir, readHarnessCfg, resolveAgent, isHarnessAgent, log,
+  STATE_DIR, setStateDir, readHarnessCfg, resolveAgent, isHarnessAgent, isCoachAgent, log,
 } from "./index.js";
 
 // Harness tools gated by agent mode + quota STOP (verbatim from the V1 adapter).
@@ -111,7 +111,7 @@ export async function v2Setup(ctx: any, injected?: { quota?: QuotaMachine }): Pr
         const info = await resolveAgent(rt.session, sessionID);
         quota.setModel(info.model, info.provider);
         quota.refresh(); // picks up model changes immediately
-        if (!isHarnessAgent(info.agent)) return; // not harness mode — don't inject
+        if (!isCoachAgent(info.agent)) return; // not a coach target — don't inject (UC_COACH_AGENTS widens this beyond harness mode)
       }
       const c = quota.current();
       let instruction = "";

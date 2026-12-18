@@ -36,7 +36,17 @@ export const TOOL_NAMES = [
   "coach_analyze",
 ] as const;
 
-const CHECK_TYPE_ENUM = ["file-exists", "grep", "grep-absent", "line-count"];
+const CHECK_TYPE_ENUM = ["file-exists", "grep", "grep-absent", "line-count", "command"];
+
+/** command-check fields, shared by grade/grade_batch check schemas. */
+const CHECK_COMMAND_FIELDS: Record<string, any> = {
+  run: { type: "string", description: "command: shell command to execute (e.g. 'npm test --silent'). Exit code + stdout regexes form the verdict — semantic-level deterministic grading (tests/lint actually run)." },
+  expectExit: { type: "number", description: "command: required exit code (default 0)." },
+  timeoutMs: { type: "number", description: "command: timeout in ms (default 60000, capped at 120000)." },
+  stdoutPattern: { type: "string", description: "command: regex that MUST appear in stdout." },
+  stdoutAbsent: { type: "string", description: "command: regex that must NOT appear in stdout." },
+  cwd: { type: "string", description: "command: working directory relative to the task root (default '.')." },
+};
 
 export const TOOL_SCHEMAS: Record<string, ToolSchema> = {
   harness_start: {
@@ -261,7 +271,7 @@ export const TOOL_SCHEMAS: Record<string, ToolSchema> = {
         checks: {
           type: "array",
           description:
-            "Deterministic checks — when present, ALL are evaluated locally and the verdict is computed without a model call. Use for mechanical verifications; keep model grading for judgment calls.",
+            "Deterministic checks — when present, ALL are evaluated locally and the verdict is computed without a model call. Use for mechanical verifications; keep model grading for judgment calls. Types: file-exists, grep, grep-absent, line-count, command (runs a shell command — exit code + stdout regexes judge; semantic grading, e.g. 'npm test' actually passing).",
           items: {
             type: "object",
             properties: {
@@ -275,6 +285,7 @@ export const TOOL_SCHEMAS: Record<string, ToolSchema> = {
               minCount: { type: "number", description: "grep: minimum total matches (default 1)." },
               min: { type: "number", description: "line-count: minimum non-empty lines." },
               max: { type: "number", description: "line-count: maximum non-empty lines." },
+              ...CHECK_COMMAND_FIELDS,
             },
             required: ["type"],
             additionalProperties: false,
@@ -311,6 +322,7 @@ export const TOOL_SCHEMAS: Record<string, ToolSchema> = {
                     minCount: { type: "number", description: "grep: minimum total matches." },
                     min: { type: "number", description: "line-count: minimum non-empty lines." },
                     max: { type: "number", description: "line-count: maximum non-empty lines." },
+                    ...CHECK_COMMAND_FIELDS,
                   },
                   required: ["type"],
                   additionalProperties: false,

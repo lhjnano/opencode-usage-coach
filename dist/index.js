@@ -654,7 +654,7 @@ function convertSchema(toolName, schema, S) {
 
 // src/tool-defs.ts
 import { mkdirSync as mkdirSync3, appendFileSync as appendFileSync3 } from "fs";
-import { spawnSync } from "child_process";
+import { spawnSync as spawnSync2 } from "child_process";
 
 // src/tool-schemas.ts
 var TOOL_NAMES = [
@@ -675,7 +675,15 @@ var TOOL_NAMES = [
   "coach_config",
   "coach_analyze"
 ];
-var CHECK_TYPE_ENUM = ["file-exists", "grep", "grep-absent", "line-count"];
+var CHECK_TYPE_ENUM = ["file-exists", "grep", "grep-absent", "line-count", "command"];
+var CHECK_COMMAND_FIELDS = {
+  run: { type: "string", description: "command: shell command to execute (e.g. 'npm test --silent'). Exit code + stdout regexes form the verdict \u2014 semantic-level deterministic grading (tests/lint actually run)." },
+  expectExit: { type: "number", description: "command: required exit code (default 0)." },
+  timeoutMs: { type: "number", description: "command: timeout in ms (default 60000, capped at 120000)." },
+  stdoutPattern: { type: "string", description: "command: regex that MUST appear in stdout." },
+  stdoutAbsent: { type: "string", description: "command: regex that must NOT appear in stdout." },
+  cwd: { type: "string", description: "command: working directory relative to the task root (default '.')." }
+};
 var TOOL_SCHEMAS = {
   harness_start: {
     description: "Start the harness: register the total task count on the panel. Call once when the harness loop begins. IMPORTANT: each generate/generate_batch sub-session is step-limited (default 30). If any task seems too large, split it into smaller subtasks BEFORE starting \u2014 oversized tasks will timeout.",
@@ -880,7 +888,7 @@ var TOOL_SCHEMAS = {
         },
         checks: {
           type: "array",
-          description: "Deterministic checks \u2014 when present, ALL are evaluated locally and the verdict is computed without a model call. Use for mechanical verifications; keep model grading for judgment calls.",
+          description: "Deterministic checks \u2014 when present, ALL are evaluated locally and the verdict is computed without a model call. Use for mechanical verifications; keep model grading for judgment calls. Types: file-exists, grep, grep-absent, line-count, command (runs a shell command \u2014 exit code + stdout regexes judge; semantic grading, e.g. 'npm test' actually passing).",
           items: {
             type: "object",
             properties: {
@@ -892,7 +900,8 @@ var TOOL_SCHEMAS = {
               pattern: { type: "string", description: "Regex for grep / grep-absent." },
               minCount: { type: "number", description: "grep: minimum total matches (default 1)." },
               min: { type: "number", description: "line-count: minimum non-empty lines." },
-              max: { type: "number", description: "line-count: maximum non-empty lines." }
+              max: { type: "number", description: "line-count: maximum non-empty lines." },
+              ...CHECK_COMMAND_FIELDS
             },
             required: ["type"],
             additionalProperties: false
@@ -927,7 +936,8 @@ var TOOL_SCHEMAS = {
                     pattern: { type: "string", description: "Regex for grep / grep-absent." },
                     minCount: { type: "number", description: "grep: minimum total matches." },
                     min: { type: "number", description: "line-count: minimum non-empty lines." },
-                    max: { type: "number", description: "line-count: maximum non-empty lines." }
+                    max: { type: "number", description: "line-count: maximum non-empty lines." },
+                    ...CHECK_COMMAND_FIELDS
                   },
                   required: ["type"],
                   additionalProperties: false
@@ -1212,6 +1222,7 @@ async function searchContext(query, frameworks, keyDeps, timeoutMs) {
 // src/grade-checks.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2, readdirSync, statSync as statSync2 } from "fs";
 import { join as join3, relative, resolve } from "path";
+import { spawnSync } from "child_process";
 var SKIP_DIRS = /* @__PURE__ */ new Set([
   "node_modules",
   ".git",
@@ -1338,6 +1349,49 @@ function evalChecks(root, checks) {
       const minOk = c.min === void 0 || n >= c.min;
       const maxOk = c.max === void 0 || n <= c.max;
       results.push({ check: c, pass: minOk && maxOk, detail: `${c.path}: ${n} non-empty lines (min ${c.min ?? "-"}, max ${c.max ?? "-"})` });
+    } else if (c.type === "command") {
+      if (!c.run || typeof c.run !== "string") {
+        results.push({ check: c, pass: false, detail: `command: 'run' must be a non-empty string` });
+        continue;
+      }
+      const expectExit = c.expectExit ?? 0;
+      const timeout = Math.max(1e3, Math.min(c.timeoutMs ?? 6e4, 12e4));
+      const cwd = resolve(root, c.cwd ?? ".");
+      let out = null;
+      try {
+        out = spawnSync(c.run, { shell: "/bin/bash", cwd, timeout, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+      } catch (e) {
+        results.push({ check: c, pass: false, detail: `command spawn error: ${String(e?.message ?? e).slice(0, 80)}` });
+        continue;
+      }
+      const exit = out.status ?? (out.error && out.error.code === "ETIMEDOUT" ? "timeout" : out.error ? "spawn-error" : "?");
+      const stdout = (out.stdout ?? "").toString();
+      const stderr = (out.stderr ?? "").toString();
+      const exitOk = exit === expectExit;
+      let patOk = true;
+      let patDetail = "";
+      if (c.stdoutPattern) {
+        try {
+          const m = new RegExp(c.stdoutPattern).test(stdout);
+          patOk = patOk && m;
+          patDetail += ` stdoutPattern ${m ? "hit" : "MISS"}`;
+        } catch (e) {
+          patOk = false;
+          patDetail += ` stdoutPattern invalid(${String(e?.message ?? e).slice(0, 40)})`;
+        }
+      }
+      if (c.stdoutAbsent) {
+        try {
+          const m = new RegExp(c.stdoutAbsent).test(stdout);
+          patOk = patOk && !m;
+          patDetail += ` stdoutAbsent ${m ? "HIT(bad)" : "clean"}`;
+        } catch (e) {
+          patOk = false;
+          patDetail += ` stdoutAbsent invalid(${String(e?.message ?? e).slice(0, 40)})`;
+        }
+      }
+      const tail = exitOk && patOk ? "" : ` \u2014 out: ${(stdout || stderr || "").trim().slice(0, 180).replace(/\n/g, "\u23CE")}`;
+      results.push({ check: c, pass: exitOk && patOk, detail: `command "${c.run.slice(0, 60)}": exit=${exit} (need ${expectExit})${patDetail}${tail}` });
     } else {
       results.push({ check: c, pass: false, detail: `unknown check type: ${c.type}` });
     }
@@ -1408,7 +1462,7 @@ Then: harness_done(). Follow the [usage-coach NEXT] directive each tool returns.
         } else {
           try {
             const dir = (call.directory ?? host.rt.directory) || ".";
-            const result2 = spawnSync("find", [
+            const result2 = spawnSync2("find", [
               dir,
               "-maxdepth",
               "4",
@@ -2833,7 +2887,7 @@ async function v2Setup(ctx, injected) {
         const info = await resolveAgent(rt.session, sessionID);
         quota.setModel(info.model, info.provider);
         quota.refresh();
-        if (!isHarnessAgent(info.agent)) return;
+        if (!isCoachAgent(info.agent)) return;
       }
       const c = quota.current();
       let instruction = "";
@@ -4158,6 +4212,11 @@ function isHarnessAgent(agent) {
   if (!agent) return false;
   return HARNESS_AGENTS.includes(agent.toLowerCase());
 }
+function isCoachAgent(agent) {
+  if (isHarnessAgent(agent)) return true;
+  const extra = String(process.env.UC_COACH_AGENTS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return extra.includes(String(agent ?? "").toLowerCase());
+}
 async function UsageCoachPlugin(input) {
   pipeLog(`UsageCoachPlugin CALLED | dir=${input.directory} | worktree=${input.worktree}`);
   try {
@@ -4246,7 +4305,7 @@ async function UsageCoachPlugin(input) {
             const info = await resolveAgent(rt.session, _input.sessionID);
             quota.setModel(info.model, info.provider);
             quota.refresh();
-            if (!isHarnessAgent(info.agent)) return;
+            if (!isCoachAgent(info.agent)) return;
           }
           const c = quota.current();
           let instruction = "";
