@@ -1357,7 +1357,7 @@ function evalChecks(root, checks) {
       const expectExit = c.expectExit ?? 0;
       const timeout = Math.max(1e3, Math.min(c.timeoutMs ?? 6e4, 12e4));
       const cwd = resolve(root, c.cwd ?? ".");
-      let out = null;
+      let out;
       try {
         out = spawnSync(c.run, { shell: "/bin/bash", cwd, timeout, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
       } catch (e) {

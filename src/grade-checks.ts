@@ -130,7 +130,7 @@ export function evalChecks(root: string, checks: GradeCheck[]): { pass: boolean;
       const expectExit = c.expectExit ?? 0;
       const timeout = Math.max(1000, Math.min(c.timeoutMs ?? 60_000, 120_000)); // cap 120s
       const cwd = resolve(root, c.cwd ?? ".");
-      let out: ReturnType<typeof spawnSync> = null as any;
+      let out: ReturnType<typeof spawnSync>;
       try {
         out = spawnSync(c.run, { shell: "/bin/bash", cwd, timeout, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
       } catch (e: any) {
